@@ -127,6 +127,19 @@ defmodule HPAX.TableTest do
     end
   end
 
+  test "evicted entries kept in the list never add up to more than the table's maximum size" do
+    # Entries of decreasing size keep the live entries outnumbering the evicted ones, so this
+    # checks the evicted entries by size, not by count.
+    table =
+      Enum.reduce(1..184, Table.new(4096, :never), fn index, table ->
+        Table.add(table, "", :binary.copy("v", max(trunc(5909 / index), 32) - 32))
+      end)
+
+    retained = Enum.sum(Enum.map(table.entries, &entry_size/1))
+    assert table.size <= 4096
+    assert retained - table.size <= 4096
+  end
+
   describe "resizing" do
     test "increasing the protocol max table size" do
       table = Table.new(4096, :never)
