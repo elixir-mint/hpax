@@ -99,22 +99,22 @@ defmodule HPAXTest do
     {encoded, enc_table} = HPAX.encode([{:store, "a", "A"}], enc_table)
     encoded = IO.iodata_to_binary(encoded)
     assert {:ok, [{"a", "A"}], dec_table} = HPAX.decode(encoded, dec_table)
-    assert dec_table.entries == [{"a", "A"}]
+    assert dynamic_entries(dec_table) == [{"a", "A"}]
 
     {encoded, enc_table} = HPAX.encode([{:store_name, "a", "other"}], enc_table)
     encoded = IO.iodata_to_binary(encoded)
     assert {:ok, [{"a", "other"}], dec_table} = HPAX.decode(encoded, dec_table)
-    assert dec_table.entries == [{"a", "A"}]
+    assert dynamic_entries(dec_table) == [{"a", "A"}]
 
     {encoded, enc_table} = HPAX.encode([{:store_name, "b", "B"}], enc_table)
     encoded = IO.iodata_to_binary(encoded)
     assert {:ok, [{"b", "B"}], dec_table} = HPAX.decode(encoded, dec_table)
-    assert dec_table.entries == [{"b", "B"}, {"a", "A"}]
+    assert dynamic_entries(dec_table) == [{"b", "B"}, {"a", "A"}]
 
     {encoded, _enc_table} = HPAX.encode([{:no_store, "c", "C"}], enc_table)
     encoded = IO.iodata_to_binary(encoded)
     assert {:ok, [{"c", "C"}], dec_table} = HPAX.decode(encoded, dec_table)
-    assert dec_table.entries == [{"b", "B"}, {"a", "A"}]
+    assert dynamic_entries(dec_table) == [{"b", "B"}, {"a", "A"}]
   end
 
   test "encode/3 with invalid headers" do
@@ -430,5 +430,12 @@ defmodule HPAXTest do
 
   defp store_action do
     member_of([:store, :store_name, :no_store, :never_store])
+  end
+
+  defp dynamic_entries(table) do
+    for index <- 62..(61 + table.length)//1 do
+      {:ok, entry} = HPAX.Table.lookup_by_index(table, index)
+      entry
+    end
   end
 end

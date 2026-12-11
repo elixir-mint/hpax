@@ -86,6 +86,47 @@ defmodule HPAX.TableTest do
     end
   end
 
+  property "adding and evicting entries matches a list of entries, newest first" do
+    check all operations <-
+                list_of(
+                  one_of([
+                    tuple({constant(:add), header_name(), binary(max_length: 40)}),
+                    tuple({constant(:dynamic_resize), integer(0..300)})
+                  ]),
+                  max_length: 100
+                ) do
+      added = for {:add, name, value} <- operations, do: {name, value}
+
+      Enum.reduce(operations, {Table.new(300, :never), []}, fn operation, {table, expected} ->
+        {table, expected} =
+          case operation do
+            {:add, name, value} ->
+              {Table.add(table, name, value),
+               evict([{name, value} | expected], table.max_table_size)}
+
+            {:dynamic_resize, size} ->
+              {Table.dynamic_resize(table, size), evict(expected, size)}
+          end
+
+        assert table.length == length(expected)
+        assert table.size == Enum.sum(Enum.map(expected, &entry_size/1))
+
+        for {entry, index} <- Enum.with_index(expected, 62) do
+          assert Table.lookup_by_index(table, index) == {:ok, entry}
+        end
+
+        assert Table.lookup_by_index(table, 62 + length(expected)) == :error
+
+        for {name, value} <- added do
+          assert Table.lookup_by_header(table, name, value) ==
+                   expected_lookup_by_header(expected, name, value)
+        end
+
+        {table, expected}
+      end)
+    end
+  end
+
   describe "resizing" do
     test "increasing the protocol max table size" do
       table = Table.new(4096, :never)
@@ -134,6 +175,36 @@ defmodule HPAX.TableTest do
       assert table.size == 40
       assert table.max_table_size == 60
       assert table.protocol_max_table_size == 4096
+    end
+  end
+
+  defp evict(entries, max_size) do
+    if Enum.sum(Enum.map(entries, &entry_size/1)) > max_size do
+      evict(Enum.drop(entries, -1), max_size)
+    else
+      entries
+    end
+  end
+
+  defp entry_size({name, value}), do: byte_size(name) + byte_size(value) + 32
+
+  # Names that aren't in the static table, so lookups only depend on the dynamic table.
+  defp header_name do
+    map(string(:alphanumeric, max_length: 4), &("x-" <> &1))
+  end
+
+  defp expected_lookup_by_header(entries, name, value) do
+    indexed = Enum.with_index(entries, 62)
+
+    case Enum.find(indexed, fn {entry, _index} -> entry == {name, value} end) do
+      {_entry, index} ->
+        {:full, index}
+
+      nil ->
+        case Enum.filter(indexed, fn {{entry_name, _}, _index} -> entry_name == name end) do
+          [] -> :not_found
+          matches -> {:name, matches |> List.last() |> elem(1)}
+        end
     end
   end
 end
