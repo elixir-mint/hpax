@@ -29,6 +29,13 @@ defmodule HPAX.TableTest do
     assert {:name, _} = Table.lookup_by_header(table, ":my-header", "")
   end
 
+  test "lookup_static_name/1 returns the first static index for a name" do
+    # ":status" is at indexes 8 to 14 (RFC 7541, Appendix A).
+    assert Table.lookup_static_name(":status") == {:ok, 8}
+    assert Table.lookup_static_name("authorization") == {:ok, 23}
+    assert Table.lookup_static_name("x-custom") == :error
+  end
+
   test "LRU eviction" do
     dynamic_table_start = length(Table.__static_table__()) + 1
 

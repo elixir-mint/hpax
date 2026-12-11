@@ -264,6 +264,21 @@ defmodule HPAX.Table do
     :not_found
   end
 
+  @doc """
+  Looks up the index of the first static table entry with the given name.
+
+  Returns `{:ok, index}` if `name` is in the static table, otherwise `:error`. The result doesn't
+  depend on the dynamic table.
+  """
+  @spec lookup_static_name(binary()) :: {:ok, pos_integer()} | :error
+  def lookup_static_name(name)
+
+  for {name, index} <- static_table_names do
+    def lookup_static_name(unquote(name)), do: {:ok, unquote(index)}
+  end
+
+  def lookup_static_name(_name), do: :error
+
   defp dynamic_lookup_by_header(_entries, 0, _name, _value, _index, name_index) do
     if name_index, do: {:name, name_index}, else: :not_found
   end

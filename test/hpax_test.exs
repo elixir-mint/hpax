@@ -132,6 +132,35 @@ defmodule HPAXTest do
     assert IO.iodata_to_binary(encoded) == <<0xBA>>
   end
 
+  test "encode/2 with :never_store doesn't depend on what the table holds" do
+    empty = HPAX.new(1000, huffman_encoding: :never)
+
+    {stored, with_entries} =
+      HPAX.encode([{:store, ":path", "/secret"}, {:store, "x-secret", "value"}], empty)
+
+    # Never-indexed literals (RFC 7541, section 6.2.3) with the name's static index (4 for
+    # ":path"), or a literal name when it isn't in the static table, whether or not the header
+    # is in the dynamic table.
+    path = <<0b0001::4, 4::4, 7, "/secret">>
+    secret = <<0b0001::4, 0::4, 8, "x-secret", 5, "value">>
+
+    for table <- [empty, with_entries] do
+      assert {encoded, _table} = HPAX.encode([{:never_store, ":path", "/secret"}], table)
+      assert IO.iodata_to_binary(encoded) == path
+
+      assert {encoded, _table} = HPAX.encode([{:never_store, "x-secret", "value"}], table)
+      assert IO.iodata_to_binary(encoded) == secret
+    end
+
+    assert {encoded, _table} = HPAX.encode([{:never_store, ":method", "GET"}], empty)
+    assert IO.iodata_to_binary(encoded) == <<0b0001::4, 2::4, 3, "GET">>
+
+    {:ok, _headers, decode_table} = HPAX.decode(IO.iodata_to_binary(stored), HPAX.new(1000))
+
+    assert {:ok, [{":path", "/secret"}, {"x-secret", "value"}], _table} =
+             HPAX.decode(path <> secret, decode_table)
+  end
+
   # https://http2.github.io/http2-spec/compression.html#rfc.section.C.4.1
   test "encode/2 with a Huffman example from the spec" do
     table = HPAX.new(1000, huffman_encoding: :always)

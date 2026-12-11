@@ -359,32 +359,43 @@ defmodule HPAX do
     huffman? = table.huffman_encoding == :always
 
     {encoded, table} =
-      case Table.lookup_by_header(table, name, value) do
-        {:full, index} ->
-          {encode_indexed_header(index), table}
-
-        {:name, index} when action == :store ->
-          {encode_literal_header_with_indexing(index, value, huffman?),
-           Table.add(table, name, value)}
-
-        {:name, index} when action in [:store_name, :no_store] ->
-          {encode_literal_header_without_indexing(index, value, huffman?), table}
-
-        {:name, index} when action == :never_store ->
-          {encode_literal_header_never_indexed(index, value, huffman?), table}
-
-        :not_found when action in [:store, :store_name] ->
-          {encode_literal_header_with_indexing(name, value, huffman?),
-           Table.add(table, name, value)}
-
-        :not_found when action == :no_store ->
-          {encode_literal_header_without_indexing(name, value, huffman?), table}
-
-        :not_found when action == :never_store ->
-          {encode_literal_header_never_indexed(name, value, huffman?), table}
-      end
+      encode_header(action, name, value, table, huffman?)
 
     encode_headers(rest, table, [acc, encoded])
+  end
+
+  # A never-indexed header only references the static table, by name. Which dynamic table entry
+  # it could reference depends on whether its value is in the table, and that would show in the
+  # encoded size.
+  defp encode_header(:never_store, name, value, table, huffman?) do
+    encoded =
+      case Table.lookup_static_name(name) do
+        {:ok, index} -> encode_literal_header_never_indexed(index, value, huffman?)
+        :error -> encode_literal_header_never_indexed(name, value, huffman?)
+      end
+
+    {encoded, table}
+  end
+
+  defp encode_header(action, name, value, table, huffman?) do
+    case Table.lookup_by_header(table, name, value) do
+      {:full, index} ->
+        {encode_indexed_header(index), table}
+
+      {:name, index} when action == :store ->
+        {encode_literal_header_with_indexing(index, value, huffman?),
+         Table.add(table, name, value)}
+
+      {:name, index} when action in [:store_name, :no_store] ->
+        {encode_literal_header_without_indexing(index, value, huffman?), table}
+
+      :not_found when action in [:store, :store_name] ->
+        {encode_literal_header_with_indexing(name, value, huffman?),
+         Table.add(table, name, value)}
+
+      :not_found when action == :no_store ->
+        {encode_literal_header_without_indexing(name, value, huffman?), table}
+    end
   end
 
   defp validate_header(name, value) when is_binary(name) and is_binary(value) do
