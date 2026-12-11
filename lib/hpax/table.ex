@@ -7,6 +7,9 @@ defmodule HPAX.Table do
     :max_table_size,
     :huffman_encoding,
     entries: [],
+    entries_by_position: %{},
+    oldest_position: 0,
+    evicted_in_entries: 0,
     size: 0,
     length: 0,
     pending_minimum_resize: nil,
@@ -20,6 +23,9 @@ defmodule HPAX.Table do
           max_table_size: non_neg_integer(),
           huffman_encoding: huffman_encoding(),
           entries: [{binary(), binary()}],
+          entries_by_position: %{non_neg_integer() => {binary(), binary()}},
+          oldest_position: non_neg_integer(),
+          evicted_in_entries: non_neg_integer(),
           size: non_neg_integer(),
           length: non_neg_integer(),
           pending_minimum_resize: non_neg_integer() | nil,
@@ -131,7 +137,14 @@ defmodule HPAX.Table do
       # An attempt to add an entry larger than the maximum size causes the table to be emptied of
       # all existing entries and results in an empty table.
       entry_size > max_table_size ->
-        %{table | entries: [], size: 0, length: 0}
+        %{
+          table
+          | entries: [],
+            entries_by_position: %{},
+            evicted_in_entries: 0,
+            size: 0,
+            length: 0
+        }
 
       size + entry_size > max_table_size ->
         table
@@ -143,9 +156,27 @@ defmodule HPAX.Table do
     end
   end
 
+  # `entries` lists the entries newest first, for lookups by header. Its first `length` elements
+  # are the table; evicted entries stay at its end until there are more of them than live ones.
+  # `entries_by_position` holds the same entries keyed by insertion order, the oldest at
+  # `oldest_position`, so evicting the oldest entry and looking one up by index don't walk the list.
   defp add_header(%__MODULE__{} = table, name, value, entry_size) do
-    %{entries: entries, size: size, length: length} = table
-    %{table | entries: [{name, value} | entries], size: size + entry_size, length: length + 1}
+    %{
+      entries: entries,
+      entries_by_position: entries_by_position,
+      oldest_position: oldest_position,
+      size: size,
+      length: length
+    } = table
+
+    %{
+      table
+      | entries: [{name, value} | entries],
+        entries_by_position:
+          Map.put(entries_by_position, oldest_position + length, {name, value}),
+        size: size + entry_size,
+        length: length + 1
+    }
   end
 
   @doc """
@@ -162,18 +193,15 @@ defmodule HPAX.Table do
     elem(@static_table_by_index, index - 1)
   end
 
-  def lookup_by_index(%__MODULE__{entries: entries, length: length}, index)
-      when index >= @dynamic_table_start and index <= @dynamic_table_start + length - 1 do
-    {:ok, get_dynamic_entry(entries, index - @dynamic_table_start)}
+  def lookup_by_index(%__MODULE__{} = table, index)
+      when index >= @dynamic_table_start and index <= @dynamic_table_start + table.length - 1 do
+    %{entries_by_position: entries_by_position, oldest_position: oldest, length: length} = table
+    {:ok, Map.fetch!(entries_by_position, oldest + length - 1 - (index - @dynamic_table_start))}
   end
 
   def lookup_by_index(%__MODULE__{}, _index) do
     :error
   end
-
-  @compile {:inline, get_dynamic_entry: 2}
-  defp get_dynamic_entry([entry | _], 0), do: entry
-  defp get_dynamic_entry([_ | rest], n), do: get_dynamic_entry(rest, n - 1)
 
   @doc """
   Looks up the index of a header by its name and value.
@@ -196,20 +224,20 @@ defmodule HPAX.Table do
           {:full, pos_integer()} | {:name, pos_integer()} | :not_found
   def lookup_by_header(table, name, value)
 
-  def lookup_by_header(%__MODULE__{entries: entries}, name, value) do
+  def lookup_by_header(%__MODULE__{entries: entries, length: length}, name, value) do
     case static_lookup_by_header(name, value) do
       {:full, _index} = result ->
         result
 
       {:name, index} ->
         # Check if we get full match in the dynamic tabble
-        case dynamic_lookup_by_header(entries, name, value, @dynamic_table_start, nil) do
+        case dynamic_lookup_by_header(entries, length, name, value, @dynamic_table_start, nil) do
           {:full, _index} = result -> result
           _other -> {:name, index}
         end
 
       :not_found ->
-        dynamic_lookup_by_header(entries, name, value, @dynamic_table_start, nil)
+        dynamic_lookup_by_header(entries, length, name, value, @dynamic_table_start, nil)
     end
   end
 
@@ -235,20 +263,20 @@ defmodule HPAX.Table do
     :not_found
   end
 
-  defp dynamic_lookup_by_header([{name, value} | _rest], name, value, index, _name_index) do
+  defp dynamic_lookup_by_header(_entries, 0, _name, _value, _index, name_index) do
+    if name_index, do: {:name, name_index}, else: :not_found
+  end
+
+  defp dynamic_lookup_by_header([{name, value} | _rest], _left, name, value, index, _name_index) do
     {:full, index}
   end
 
-  defp dynamic_lookup_by_header([{name, _} | rest], name, value, index, _name_index) do
-    dynamic_lookup_by_header(rest, name, value, index + 1, index)
+  defp dynamic_lookup_by_header([{name, _} | rest], left, name, value, index, _name_index) do
+    dynamic_lookup_by_header(rest, left - 1, name, value, index + 1, index)
   end
 
-  defp dynamic_lookup_by_header([_other | rest], name, value, index, name_index) do
-    dynamic_lookup_by_header(rest, name, value, index + 1, name_index)
-  end
-
-  defp dynamic_lookup_by_header([], _name, _value, _index, name_index) do
-    if name_index, do: {:name, name_index}, else: :not_found
+  defp dynamic_lookup_by_header([_other | rest], left, name, value, index, name_index) do
+    dynamic_lookup_by_header(rest, left - 1, name, value, index + 1, name_index)
   end
 
   @doc """
@@ -340,32 +368,37 @@ defmodule HPAX.Table do
 
   # Removes records as necessary to have the total size of entries within the table be less than
   # or equal to the specified value. Does not change the table's max size.
-  defp evict_to_size(%__MODULE__{size: size} = table, new_size) when size <= new_size, do: table
+  defp evict_to_size(%__MODULE__{size: size} = table, new_size) when size <= new_size do
+    %{entries: entries, length: length, evicted_in_entries: evicted} = table
 
-  defp evict_to_size(%__MODULE__{entries: entries, size: size} = table, new_size) do
-    {new_entries_reversed, new_size} =
-      evict_towards_size(Enum.reverse(entries), size, new_size)
-
-    %{
-      table
-      | entries: Enum.reverse(new_entries_reversed),
-        size: new_size,
-        length: length(new_entries_reversed)
-    }
-  end
-
-  defp evict_towards_size([{name, value} | rest], size, max_target_size) do
-    new_size = size - entry_size(name, value)
-
-    if new_size <= max_target_size do
-      {rest, new_size}
+    if evicted > length do
+      %{table | entries: Enum.take(entries, length), evicted_in_entries: 0}
     else
-      evict_towards_size(rest, new_size, max_target_size)
+      table
     end
   end
 
-  defp evict_towards_size([], 0, _max_target_size) do
-    {[], 0}
+  defp evict_to_size(%__MODULE__{} = table, new_size) do
+    %{
+      entries_by_position: entries_by_position,
+      oldest_position: oldest,
+      evicted_in_entries: evicted,
+      size: size,
+      length: length
+    } = table
+
+    {{name, value}, entries_by_position} = Map.pop!(entries_by_position, oldest)
+
+    table = %{
+      table
+      | entries_by_position: entries_by_position,
+        oldest_position: oldest + 1,
+        evicted_in_entries: evicted + 1,
+        size: size - entry_size(name, value),
+        length: length - 1
+    }
+
+    evict_to_size(table, new_size)
   end
 
   defp entry_size(name, value) do
