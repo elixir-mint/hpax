@@ -65,8 +65,8 @@ defmodule HPAXTest do
     encoded_value = IO.iodata_to_binary(HPAX.Types.encode_binary(value, true))
     block = <<0b01000000, 0::1, 1::7, "a">> <> encoded_value
 
-    assert {:ok, [{"a", ^value} = {"a", decoded_value}], table} =
-             HPAX.decode(block, HPAX.new(4096))
+    assert {:ok, [{"a", decoded_value}], table} = HPAX.decode(block, HPAX.new(4096))
+    assert decoded_value == value
 
     _appended = decoded_value <> :binary.copy("x", 100_000)
 
