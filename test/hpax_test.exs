@@ -29,6 +29,67 @@ defmodule HPAXTest do
     assert headers == [{"custom-key", "custom-header"}]
   end
 
+  test "decode/2 doesn't keep the binary the header block was taken from in the table" do
+    name = :binary.copy("n", 65)
+    value = :binary.copy("v", 65)
+
+    # A string name, then the static name "user-agent" (index 58), each with a raw value.
+    entries = [
+      <<0b01000000, 0::1, 65::7, name::binary, 0::1, 65::7, value::binary>>,
+      <<0b01::2, 58::6, 0::1, 65::7, value::binary>>
+    ]
+
+    entries = IO.iodata_to_binary(entries)
+
+    <<block::binary-size(byte_size(entries)), _rest::binary>> =
+      entries <> :binary.copy(<<0>>, 100_000)
+
+    assert {:ok, [{^name, ^value}, {"user-agent", ^value}], table} =
+             HPAX.decode(block, HPAX.new(4096))
+
+    dynamic_table_start = length(HPAX.Table.__static_table__()) + 1
+
+    assert {:ok, {"user-agent", indexed_name_value}} =
+             HPAX.Table.lookup_by_index(table, dynamic_table_start)
+
+    assert {:ok, {stored_name, stored_value}} =
+             HPAX.Table.lookup_by_index(table, dynamic_table_start + 1)
+
+    assert :binary.referenced_byte_size(stored_name) == 65
+    assert :binary.referenced_byte_size(stored_value) == 65
+    assert :binary.referenced_byte_size(indexed_name_value) == 65
+  end
+
+  test "decode/2 doesn't let an appended-to Huffman-decoded value grow the table entry" do
+    value = :binary.copy("v", 256)
+    encoded_value = IO.iodata_to_binary(HPAX.Types.encode_binary(value, true))
+    block = <<0b01000000, 0::1, 1::7, "a">> <> encoded_value
+
+    assert {:ok, [{"a", ^value} = {"a", decoded_value}], table} =
+             HPAX.decode(block, HPAX.new(4096))
+
+    _appended = decoded_value <> :binary.copy("x", 100_000)
+
+    assert {:ok, {"a", stored_value}} =
+             HPAX.Table.lookup_by_index(table, length(HPAX.Table.__static_table__()) + 1)
+
+    assert :binary.referenced_byte_size(stored_value) == 256
+  end
+
+  test "decode/2 doesn't copy a name it takes from the table for every header" do
+    name = :binary.copy("n", 3964)
+    store = IO.iodata_to_binary([<<0b01000000>>, HPAX.Types.encode_binary(name, false), <<0>>])
+    {:ok, _headers, table} = HPAX.decode(store, HPAX.new(4096))
+
+    # Two literals with incremental indexing that take their name from dynamic index 62.
+    assert {:ok, [{name1, ""}, {name2, ""}], table} = HPAX.decode(<<0x7E, 0, 0x7E, 0>>, table)
+
+    dynamic_table_start = length(HPAX.Table.__static_table__()) + 1
+    assert {:ok, {stored_name, ""}} = HPAX.Table.lookup_by_index(table, dynamic_table_start)
+    assert :erts_debug.same(name1, stored_name)
+    assert :erts_debug.same(name2, stored_name)
+  end
+
   test "decode/2 of a fully-indexed reference to a static entry with no defined value returns an empty binary, not nil" do
     table = HPAX.new(1000)
 

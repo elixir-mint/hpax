@@ -257,6 +257,12 @@ defmodule HPAX do
 
   # Literal header field with incremental indexing
   # http://httpwg.org/specs/rfc7541.html#rfc.section.6.2.1
+  #
+  # Strings decoded from the block are copied before they're added to the table. A raw string is a
+  # sub-binary of the block, and of the socket read the block arrived in, which the table would
+  # keep alive while only the string's own bytes count towards its size. A Huffman-decoded string
+  # can still be grown in place if the caller appends to the returned header. A name looked up by
+  # index is already the table's own binary.
   defp decode_headers(<<0b01::2, rest::bitstring>>, table, acc) do
     {name, value, rest} =
       case rest do
@@ -264,14 +270,14 @@ defmodule HPAX do
         <<0::6, rest::binary>> ->
           {name, rest} = decode_binary(rest)
           {value, rest} = decode_binary(rest)
-          {name, value, rest}
+          {:binary.copy(name), :binary.copy(value), rest}
 
         # The header name is an index to be looked up in the table.
         _other ->
           {index, rest} = decode_integer(rest, 6)
           {value, rest} = decode_binary(rest)
           {name, _value} = lookup_by_index!(table, index)
-          {name, value, rest}
+          {name, :binary.copy(value), rest}
       end
 
     decode_headers(rest, Table.add(table, name, value), [{name, value} | acc])
