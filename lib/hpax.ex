@@ -68,7 +68,7 @@ defmodule HPAX do
 
   """
   @doc since: "0.2.0"
-  @spec new(non_neg_integer(), [keyword()]) :: table()
+  @spec new(non_neg_integer(), keyword()) :: table()
   def new(max_table_size, options)
       when is_integer(max_table_size) and max_table_size >= 0 and is_list(options) do
     options = Keyword.put_new(options, :huffman_encoding, :never)
