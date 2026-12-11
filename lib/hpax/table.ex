@@ -5,6 +5,7 @@ defmodule HPAX.Table do
   defstruct [
     :protocol_max_table_size,
     :max_table_size,
+    :max_encoder_table_size,
     :huffman_encoding,
     entries: [],
     entries_by_position: %{},
@@ -21,6 +22,7 @@ defmodule HPAX.Table do
   @type t() :: %__MODULE__{
           protocol_max_table_size: non_neg_integer(),
           max_table_size: non_neg_integer(),
+          max_encoder_table_size: non_neg_integer(),
           huffman_encoding: huffman_encoding(),
           entries: [{binary(), binary()}],
           entries_by_position: %{non_neg_integer() => {binary(), binary()}},
@@ -104,7 +106,8 @@ defmodule HPAX.Table do
   Creates a new HPACK table with the given maximum size.
 
   The maximum size is not the maximum number of entries but rather the maximum size as defined in
-  http://httpwg.org/specs/rfc7541.html#maximum.table.size.
+  http://httpwg.org/specs/rfc7541.html#maximum.table.size. It is also the largest size `resize/2`
+  gives the table when it's used for encoding.
   """
   @spec new(non_neg_integer(), huffman_encoding()) :: t()
   def new(protocol_max_table_size, huffman_encoding)
@@ -113,6 +116,7 @@ defmodule HPAX.Table do
     %__MODULE__{
       protocol_max_table_size: protocol_max_table_size,
       max_table_size: protocol_max_table_size,
+      max_encoder_table_size: protocol_max_table_size,
       huffman_encoding: huffman_encoding
     }
   end
@@ -305,22 +309,26 @@ defmodule HPAX.Table do
   to the next block encoded with this table, per RFC9113§4.3.1.
 
   If the indicated size is greater than or equal to the table's current max size, no entries are evicted
-  and the table's maximum size changes to the specified value.
+  and the table's maximum size changes to the specified value, but never to more than
+  `:max_encoder_table_size`, the size the table was created with. RFC7541§4.2 lets the encoder
+  use any size up to the one it is permitted, and the permitted size is chosen by the peer.
 
   In all cases, the table's `:protocol_max_table_size` is updated accordingly
   """
   @spec resize(t(), non_neg_integer()) :: t()
   def resize(%__MODULE__{} = table, new_protocol_max_table_size) do
+    new_max_table_size = min(new_protocol_max_table_size, table.max_encoder_table_size)
+
     pending_minimum_resize =
       case table.pending_minimum_resize do
-        nil -> new_protocol_max_table_size
-        current -> min(current, new_protocol_max_table_size)
+        nil -> new_max_table_size
+        current -> min(current, new_max_table_size)
       end
 
     %{
-      evict_to_size(table, new_protocol_max_table_size)
+      evict_to_size(table, new_max_table_size)
       | protocol_max_table_size: new_protocol_max_table_size,
-        max_table_size: new_protocol_max_table_size,
+        max_table_size: new_max_table_size,
         pending_minimum_resize: pending_minimum_resize
     }
   end

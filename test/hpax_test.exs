@@ -236,7 +236,8 @@ defmodule HPAXTest do
   end
 
   property "encode/3 prepends dynamic resizes at the start of a block" do
-    enc_table = HPAX.new(20_000)
+    # The encoder can grow its table up to 30,000 bytes, and starts at 20,000.
+    enc_table = HPAX.new(30_000) |> HPAX.resize(20_000)
     dec_table = HPAX.new(20_000)
 
     # Put a record in both to prime the pump. The table sizes should match
@@ -296,6 +297,23 @@ defmodule HPAXTest do
     assert dec_table.size == enc_table.size
     assert enc_table.max_table_size == 1234
     assert dec_table.max_table_size == 1234
+  end
+
+  test "resize/2 doesn't grow an encoding table past the size it was created with" do
+    table = HPAX.new(4096) |> HPAX.resize(4_294_967_295)
+
+    {encoded, table} = HPAX.encode([{:store, "x-request-id", "0"}], table)
+    assert <<0b001::3, rest::bitstring>> = IO.iodata_to_binary(encoded)
+    assert {:ok, 4096, _rest} = HPAX.Types.decode_integer(rest, 5)
+
+    table =
+      Enum.reduce(1..1000, table, fn index, table ->
+        {_encoded, table} = HPAX.encode([{:store, "x-request-id", "#{index}"}], table)
+        table
+      end)
+
+    assert table.max_table_size == 4096
+    assert table.size <= 4096
   end
 
   # https://datatracker.ietf.org/doc/html/rfc7541#section-4.2

@@ -52,7 +52,11 @@ defmodule HPAX do
 
   See the "Encoding and decoding contexts" section in the module documentation.
 
-  `max_table_size` is the maximum table size (in bytes) for the newly created table.
+  `max_table_size` is the maximum table size (in bytes) for the newly created table. For an
+  encoding context, it is also the largest size `resize/2` will give the table. An encoding
+  context created larger than the size the peer currently permits has to be resized to that
+  size with `resize/2` before encoding, for example `HPAX.new(65_536) |> HPAX.resize(4096)` for
+  an HTTP/2 peer that hasn't sent `SETTINGS_HEADER_TABLE_SIZE` yet.
 
   ## Options
 
@@ -86,17 +90,20 @@ defmodule HPAX do
 
   This is intended for use on an encoding context where the overlying protocol has signaled a
   change to the maximum size the encoder is permitted to use, such as when an HTTP/2 `SETTINGS`
-  frame is received. The table takes the whole size it is permitted, which
+  frame is received. The table takes the size it is permitted, up to the `max_table_size` it was
+  created with, which
   [RFC7541§4.2](https://datatracker.ietf.org/doc/html/rfc7541#section-4.2) requires it to declare
   to the decoder, so a "dynamic table size update" command is prefixed to the next block encoded
-  with this table.
+  with this table. The permitted size is chosen by the peer, so the size the table was created
+  with is what bounds its memory and the time to look a header up in it.
 
   If the indicated size is less than the table's current size, entries
   will be evicted as needed to fit within the specified size, and the table's
   maximum size will be decreased to the specified value.
 
   If the indicated size is greater than or equal to the table's current max size, no entries are evicted
-  and the table's maximum size changes to the specified value.
+  and the table's maximum size changes to the specified value, or to the size the table was
+  created with if that's smaller.
 
   Use `protocol_resize/2` for a decoding context, whose maximum size is chosen by the peer's
   encoder rather than by the protocol.
@@ -104,7 +111,7 @@ defmodule HPAX do
   ## Examples
 
       encoding_context = HPAX.new(4096)
-      HPAX.resize(encoding_context, 8192)
+      HPAX.resize(encoding_context, 2048)
 
   """
   @spec resize(table(), non_neg_integer()) :: table()

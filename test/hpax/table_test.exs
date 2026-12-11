@@ -148,13 +148,23 @@ defmodule HPAX.TableTest do
   end
 
   describe "resizing" do
-    test "increasing the protocol max table size" do
+    test "increasing the protocol max table size past the size the table was created with" do
       table = Table.new(4096, :never)
       table = Table.add(table, "aaaa", "AAAA")
       table = Table.resize(table, 8192)
       assert table.size == 40
-      assert table.max_table_size == 8192
+      assert table.max_table_size == 4096
       assert table.protocol_max_table_size == 8192
+    end
+
+    test "increasing the protocol max table size up to the size the table was created with" do
+      table = Table.new(8192, :never)
+      table = Table.resize(table, 4096)
+      assert table.max_table_size == 4096
+
+      table = Table.resize(table, 16384)
+      assert table.max_table_size == 8192
+      assert table.protocol_max_table_size == 16384
     end
 
     test "decreasing the protocol max table size but above table size" do
