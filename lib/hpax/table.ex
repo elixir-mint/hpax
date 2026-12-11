@@ -9,7 +9,7 @@ defmodule HPAX.Table do
     entries: [],
     entries_by_position: %{},
     oldest_position: 0,
-    evicted_in_entries: 0,
+    evicted_size: 0,
     size: 0,
     length: 0,
     pending_minimum_resize: nil,
@@ -25,7 +25,7 @@ defmodule HPAX.Table do
           entries: [{binary(), binary()}],
           entries_by_position: %{non_neg_integer() => {binary(), binary()}},
           oldest_position: non_neg_integer(),
-          evicted_in_entries: non_neg_integer(),
+          evicted_size: non_neg_integer(),
           size: non_neg_integer(),
           length: non_neg_integer(),
           pending_minimum_resize: non_neg_integer() | nil,
@@ -141,7 +141,7 @@ defmodule HPAX.Table do
           table
           | entries: [],
             entries_by_position: %{},
-            evicted_in_entries: 0,
+            evicted_size: 0,
             size: 0,
             length: 0
         }
@@ -157,7 +157,8 @@ defmodule HPAX.Table do
   end
 
   # `entries` lists the entries newest first, for lookups by header. Its first `length` elements
-  # are the table; evicted entries stay at its end until there are more of them than live ones.
+  # are the table; evicted entries stay at its end until their size adds up to more than the size
+  # the table is evicted to.
   # `entries_by_position` holds the same entries keyed by insertion order, the oldest at
   # `oldest_position`, so evicting the oldest entry and looking one up by index don't walk the list.
   defp add_header(%__MODULE__{} = table, name, value, entry_size) do
@@ -369,10 +370,10 @@ defmodule HPAX.Table do
   # Removes records as necessary to have the total size of entries within the table be less than
   # or equal to the specified value. Does not change the table's max size.
   defp evict_to_size(%__MODULE__{size: size} = table, new_size) when size <= new_size do
-    %{entries: entries, length: length, evicted_in_entries: evicted} = table
+    %{entries: entries, length: length, evicted_size: evicted_size} = table
 
-    if evicted > length do
-      %{table | entries: Enum.take(entries, length), evicted_in_entries: 0}
+    if evicted_size > new_size do
+      %{table | entries: Enum.take(entries, length), evicted_size: 0}
     else
       table
     end
@@ -382,19 +383,20 @@ defmodule HPAX.Table do
     %{
       entries_by_position: entries_by_position,
       oldest_position: oldest,
-      evicted_in_entries: evicted,
+      evicted_size: evicted_size,
       size: size,
       length: length
     } = table
 
     {{name, value}, entries_by_position} = Map.pop!(entries_by_position, oldest)
+    entry_size = entry_size(name, value)
 
     table = %{
       table
       | entries_by_position: entries_by_position,
         oldest_position: oldest + 1,
-        evicted_in_entries: evicted + 1,
-        size: size - entry_size(name, value),
+        evicted_size: evicted_size + entry_size,
+        size: size - entry_size,
         length: length - 1
     }
 
