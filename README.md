@@ -17,7 +17,7 @@ To install HPAX, add it to your `mix.exs` file.
 ```elixir
 defp deps do
   [
-    {:hpax, "~> 0.1.0"}
+    {:hpax, "~> 1.0"}
   ]
 end
 ```
@@ -48,7 +48,7 @@ To decode a binary into a set of headers with HPAX:
 context = HPAX.new(4096)
 encoded_headers = <<...>>
 {:ok, headers, context} = HPAX.decode(encoded_headers, context)
-#=> {:ok, [{:store, ":status", "201"}, {:store, "location", "http://example.com"}], updated_context}
+#=> {:ok, [{":status", "201"}, {"location", "http://example.com"}], updated_context}
 ```
 
 For complete usage information, please see the HPAX [documentation](https://hex.pm/packages/hpax).
